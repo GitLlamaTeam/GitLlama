@@ -943,7 +943,8 @@ public partial class MainWindowViewModel : ObservableObject
             }
         }
 
-        _ = LoadSelectedDiffAsync(value);
+        if (!IsUpdatingContextSnapshot)
+            _ = LoadSelectedDiffAsync(value);
     }
 
     private async Task LoadSelectedDiffAsync(string? selection)
@@ -1520,28 +1521,12 @@ public partial class MainWindowViewModel : ObservableObject
             _loadedGraphNodes.AddRange(historyPage.Commits);
             HasMoreHistory = historyPage.HasMore;
             RebuildPagedHistory();
-            _changePaths.Clear();
-            var workingRows = overview.Changes.Select(WorkingFileRow.From).Select(WithLfs).ToArray();
-            CollectionUpdates.Sync(WorkingFiles, workingRows, file => file.Path);
-            CollectionUpdates.Sync(ChangeLines, workingRows.Select(file => file.Line), line => line);
-            RepositoryOperation = overview.Operation;
+            UpdateWorkingTree(overview);
             if (HasMergeConflicts)
             {
                 await InspectMergeConflictsAsync();
             }
 
-            foreach (var change in overview.Changes)
-            {
-                var line = $"{change.State}  {change.Path}";
-                _changePaths[line] = change.Path;
-            }
-
-            var stagedCount = WorkingFiles.Count(file => file.IsStaged);
-            StagedFileCount = stagedCount;
-            StagingSummary =
-                stagedCount == 0 ? "No staged changes"
-                : stagedCount == 1 ? "1 staged file"
-                : $"{stagedCount} staged files";
             CollectionUpdates.Sync(BranchLines, overview.Branches, branch => branch);
             // Activation refresh can finish after a user has clicked a different commit.
             SelectedHistoryRow = _inspectedStashSha is not null
@@ -3988,16 +3973,12 @@ public partial class MainWindowViewModel : ObservableObject
         await ChangeStageAsync(stage: false);
     }
 
-    private async Task ChangeStageAsync(bool stage)
+    private async Task ChangeStageAsync(bool stage, string? filePath = null)
     {
-        if (
-            SelectedRepository is not { } repo
-            || SelectedChangeLine is not { } selected
-            || !_changePaths.TryGetValue(selected, out var path)
-        )
-        {
+        if (SelectedRepository is not { } repo) return;
+        var path = filePath;
+        if (path is null && (SelectedChangeLine is not { } selected || !_changePaths.TryGetValue(selected, out path)))
             return;
-        }
 
         var selectionVersion = Interlocked.Read(ref _repositorySelectionVersion);
         await _gitMutationLock.WaitAsync();
@@ -4025,10 +4006,9 @@ public partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            await RefreshAsync();
+            await RefreshWorkingTreeAsync();
             if (SelectedRepository?.Path == repo.Path)
             {
-                SelectedChangeLine = _changePaths.FirstOrDefault(entry => entry.Value == path).Key;
                 IsWorkingTreeInspector = true;
                 Status = stage ? $"Staged {path}" : $"Unstaged {path}";
             }

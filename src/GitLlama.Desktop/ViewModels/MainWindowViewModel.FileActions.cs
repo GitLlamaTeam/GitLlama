@@ -28,11 +28,7 @@ public partial class MainWindowViewModel
             : null;
 
     /// <summary>Stages or unstages one file, the same as its checkbox.</summary>
-    public async Task SetFileStagedAsync(WorkingFileRow file, bool stage)
-    {
-        SelectedWorkingFile = file;
-        await (stage ? StageSelectedCommand : UnstageSelectedCommand).ExecuteAsync(null);
-    }
+    public Task SetFileStagedAsync(WorkingFileRow file, bool stage) => ChangeStageAsync(stage, file.Path);
 
     /// <summary>Throws away a file's unstaged edits, after the caller has asked for confirmation.</summary>
     public Task DiscardFileAsync(WorkingFileRow file) =>

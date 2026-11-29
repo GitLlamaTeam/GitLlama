@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using GitLlama.Core;
 using GitLlama.Desktop.ViewModels;
@@ -188,6 +189,7 @@ public partial class InspectorView : UserControl
     public InspectorView() => AvaloniaXamlLoader.Load(this);
 
     private bool _updatingFileSelection;
+    private long _workingSelectionRevision;
     private void StagedFile_SelectionChanged(object? sender, SelectionChangedEventArgs e) => SelectWorkingFile(e, true);
 
     private void UnstagedFile_SelectionChanged(object? sender, SelectionChangedEventArgs e) =>
@@ -197,9 +199,18 @@ public partial class InspectorView : UserControl
     {
         if (DataContext is MainWindowViewModel vm && !vm.IsUpdatingContextSnapshot && !_updatingFileSelection)
         {
-            _updatingFileSelection = true;
-            try { vm.ActivateWorkingFileSelection(staged, e.AddedItems.OfType<WorkingFileRow>().LastOrDefault()); }
-            finally { _updatingFileSelection = false; }
+            var revision = ++_workingSelectionRevision;
+            var active = e.AddedItems.OfType<WorkingFileRow>().LastOrDefault();
+            // Another inspector can share SelectedItems. Wait until Avalonia has finished
+            // notifying every selection model before changing the other list's selection.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (revision != _workingSelectionRevision || DataContext != vm || vm.IsUpdatingContextSnapshot)
+                    return;
+                _updatingFileSelection = true;
+                try { vm.ActivateWorkingFileSelection(staged, active); }
+                finally { _updatingFileSelection = false; }
+            });
         }
     }
 
@@ -267,15 +278,7 @@ public partial class InspectorView : UserControl
 
         var unstage = checkbox.Tag as string == "unstage";
         checkbox.IsChecked = unstage;
-        vm.SelectedWorkingFile = file;
-        if (unstage)
-        {
-            await vm.UnstageSelectedCommand.ExecuteAsync(null);
-        }
-        else
-        {
-            await vm.StageSelectedCommand.ExecuteAsync(null);
-        }
+        await vm.SetFileStagedAsync(file, !unstage);
 
         vm.ReviewStagedPatch = vm.SelectedWorkingFile?.IsStaged == true;
         e.Handled = true;

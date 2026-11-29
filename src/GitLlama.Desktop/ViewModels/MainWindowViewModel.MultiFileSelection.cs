@@ -73,9 +73,19 @@ public partial class MainWindowViewModel
     internal void ActivateWorkingFileSelection(bool staged, WorkingFileRow? active)
     {
         if (IsUpdatingContextSnapshot || _clearingInspectorSelection) return;
-        if (staged) SelectedUnstagedFiles.Clear(); else SelectedStagedFiles.Clear();
-        ReviewStagedPatch = staged;
         var selection = staged ? SelectedStagedFiles : SelectedUnstagedFiles;
+        if (selection.Count == 0 || (active is not null && !selection.Contains(active)))
+        {
+            if (ReviewStagedPatch == staged) UpdateMultiFileContext();
+            return;
+        }
+        _clearingInspectorSelection = true;
+        try
+        {
+            if (staged) SelectedUnstagedFiles.Clear(); else SelectedStagedFiles.Clear();
+            ReviewStagedPatch = staged;
+        }
+        finally { _clearingInspectorSelection = false; }
         if (active is not null && selection.Contains(active)) SelectedWorkingFile = active;
         else if (selection.Count > 0) SelectedWorkingFile = selection.Last();
         if (SelectedWorkingFile is { } file && selection.Count > 0) OpenFileReview("Working", file.Path);
@@ -151,7 +161,7 @@ public partial class MainWindowViewModel
             foreach (var path in paths)
                 if (unstage) await _gitActions.UnstageAsync(repository, path);
                 else await _gitActions.StageAsync(repository, path);
-        }, $"{paths.Length} files {(unstage ? "unstaged" : "staged")}.");
+        }, $"{paths.Length} files {(unstage ? "unstaged" : "staged")}.", workingTreeOnly: true);
     }
 
     internal async Task DiscardInspectorFilesAsync(string[] paths)

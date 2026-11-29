@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.3 - 2026-11-29
+
+- Fix a crash when switching between staged and unstaged files with multiple inspector views sharing the same selection.
+- Speed up staging and unstaging by refreshing working changes without rebuilding history, remotes, and other repository panels. Avoid opening a file diff when clicking its staging checkbox, and preserve the inspector's scroll position and multi-file selection.
+
 ## 0.4.2 - 2026-11-13
 
 - Choose how Pull integrates upstream commits: fast-forward if possible, fast-forward only, or rebase. Pull opens the conflict inspector when resolution is needed and remembers the selected mode.

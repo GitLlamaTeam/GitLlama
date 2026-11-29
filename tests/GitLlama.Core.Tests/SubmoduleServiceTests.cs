@@ -57,6 +57,26 @@ public sealed class SubmoduleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RemoteUrlCanBeEditedInsideAnInitializedSubmodule()
+    {
+        var submodules = new GitSubmoduleService();
+        using (AllowLocalSubmoduleClones())
+        {
+            await submodules.AddAsync(_parent, _library, "libs/UnrealSharp");
+        }
+
+        var path = Path.Combine(_parent, "libs", "UnrealSharp");
+        var remotes = new GitRemoteService();
+        var original = Assert.Single(await remotes.ListAsync(path));
+        await remotes.EditAsync(path, original, "https://example.com/new.git", "https://example.com/new.git");
+        var updated = Assert.Single(await remotes.ListAsync(path));
+        Assert.Equal("https://example.com/new.git", updated.Url);
+        Assert.Equal(updated.Url, updated.PushUrl);
+        using var parent = new Repository(_parent);
+        Assert.Empty(parent.Network.Remotes);
+    }
+
+    [Fact]
     public async Task AddRefusesAFolderThatAlreadyHasFiles()
     {
         Directory.CreateDirectory(Path.Combine(_parent, "libs", "UnrealSharp"));

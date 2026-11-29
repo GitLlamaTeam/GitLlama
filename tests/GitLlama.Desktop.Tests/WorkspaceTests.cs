@@ -221,6 +221,83 @@ public sealed class WorkspaceTests
     }
 
     [AvaloniaFact]
+    public async Task StagingAFileKeepsHistoryAndRemoteListsAndDoesNotOpenItsDiff()
+    {
+        using var fixture = new WorkspaceFixture();
+        var directory = Path.Combine(fixture.RepositoryPath, "ManyFiles");
+        Directory.CreateDirectory(directory);
+        for (var index = 0; index < 5000; index++)
+            File.WriteAllText(Path.Combine(directory, $"File{index:D5}.txt"), "new file\n");
+        var vm = await fixture.OpenAsync();
+        vm.AutoRefresh = false;
+        vm.SelectedWorkingFile = null;
+        var historyChanges = 0;
+        var remoteChanges = 0;
+        var openedDiff = false;
+        vm.HistoryRows.CollectionChanged += (_, _) => historyChanges++;
+        vm.Remotes.CollectionChanged += (_, _) => remoteChanges++;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.SelectedWorkingFile) && vm.SelectedWorkingFile is not null)
+                openedDiff = true;
+        };
+        var file = vm.UnstagedFiles.Single(row => row.Path == "ManyFiles/File02500.txt");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        await vm.SetFileStagedAsync(file, true);
+        elapsed.Stop();
+        Console.WriteLine($"Stage one file among 5,000 additions: {elapsed.Elapsed.TotalMilliseconds:F0} ms");
+        Assert.Contains(vm.StagedFiles, row => row.Path == file.Path);
+        Assert.DoesNotContain(vm.UnstagedFiles, row => row.Path == file.Path);
+        await vm.SetFileStagedAsync(vm.StagedFiles.Single(row => row.Path == file.Path), false);
+        Assert.Contains(vm.UnstagedFiles, row => row.Path == file.Path);
+        Assert.DoesNotContain(vm.StagedFiles, row => row.Path == file.Path);
+        Assert.Equal(0, historyChanges);
+        Assert.Equal(0, remoteChanges);
+        Assert.False(openedDiff);
+    }
+
+    [AvaloniaFact]
+    public async Task InspectorCanSwitchBetweenUnstagedAndStagedFiles()
+    {
+        using var fixture = new WorkspaceFixture();
+        var vm = await fixture.OpenAsync();
+        vm.AutoRefresh = false;
+        var path = vm.UnstagedFiles.First().Path;
+        await new GitWorkingTreeService().StageAsync(fixture.RepositoryPath, path);
+        File.AppendAllText(Path.Combine(fixture.RepositoryPath, path), "\nmore edits\n");
+        await vm.RefreshCommand.ExecuteAsync(null);
+        vm.IsWorkingTreeInspector = true;
+        var inspector = new InspectorView();
+        var layout = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+        layout.Children.Add(inspector);
+        layout.Children.Add(new InspectorView());
+        var window = new Window { Width = 1000, Height = 1000, DataContext = vm, Content = layout };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var staged = inspector.FindControl<ListBox>("StagedFileList")!;
+            var unstaged = inspector.FindControl<ListBox>("UnstagedFileList")!;
+            for (var i = 0; i < 4; i++)
+            {
+                unstaged.SelectedIndex = 0;
+                Dispatcher.UIThread.RunJobs();
+                staged.SelectedIndex = 0;
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(vm.ReviewStagedPatch);
+                Assert.Single(vm.SelectedStagedFiles);
+                Assert.Empty(vm.SelectedUnstagedFiles);
+                unstaged.SelectedIndex = 1;
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(vm.ReviewStagedPatch);
+                Assert.Empty(vm.SelectedStagedFiles);
+                Assert.Single(vm.SelectedUnstagedFiles);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task InspectorShiftSelectionStagesAndUnstagesOnlySelectedFiles()
     {
         using var fixture = new WorkspaceFixture();
@@ -3847,12 +3924,24 @@ public sealed class WorkspaceTests
         Assert.Contains("Retry the push", vm.RemoteOperationFeedback);
     }
 
-    [AvaloniaFact]
-    public async Task RemoteUrlPopupUpdatesConnectionAndRemovalRequiresConfirmation()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RemoteUrlPopupUpdatesConnectionAndRemovalRequiresConfirmation(bool submodule)
     {
         using var fixture = new WorkspaceFixture();
         var vm = await fixture.OpenAsync();
         vm.AutoRefresh = false;
+        if (submodule)
+        {
+            var parent = vm.SelectedRepository!;
+            var childPath = Path.Combine(parent.Path, "libs", "Child");
+            Repository.Clone(parent.Path, childPath);
+            using (var child = new Repository(childPath))
+                child.Network.Remotes.Remove("origin");
+            vm.SelectedRepository = new RepositoryInfo(childPath, "Child") { Parent = parent };
+            await vm.RefreshCommand.ExecuteAsync(null);
+        }
         vm.NewRemoteName = "origin";
         vm.NewRemoteUrl = "https://github.com/example/old.git";
         await vm.AddRemoteCommand.ExecuteAsync(null);
