@@ -280,7 +280,8 @@ public partial class InspectorView : UserControl
         checkbox.IsChecked = unstage;
         await vm.SetFileStagedAsync(file, !unstage);
 
-        vm.ReviewStagedPatch = vm.SelectedWorkingFile?.IsStaged == true;
+        vm.ReviewStagedPatch = !unstage;
+        vm.SelectedWorkingFile = vm.WorkingFiles.FirstOrDefault(row => row.Path == file.Path);
         e.Handled = true;
     }
 }

@@ -5,7 +5,7 @@
 ## 0.4.3 - 2026-11-29
 
 - Fix a crash when switching between staged and unstaged files with multiple inspector views sharing the same selection.
-- Speed up staging and unstaging by refreshing working changes without rebuilding history, remotes, and other repository panels. Avoid opening a file diff when clicking its staging checkbox, and preserve the inspector's scroll position and multi-file selection.
+- Speed up staging and unstaging by refreshing working changes without rebuilding history, remotes, and other repository panels. Load the file diff after checkbox staging completes, and preserve the inspector's scroll position and multi-file selection.
 
 ## 0.4.2 - 2026-11-13
 
