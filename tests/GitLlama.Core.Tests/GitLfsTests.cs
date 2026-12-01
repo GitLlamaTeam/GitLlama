@@ -25,6 +25,45 @@ public sealed class GitLfsTests : IDisposable
     }
 
     [Fact]
+    public async Task StagingAndTargetedStatusLeaveOtherModifiedLfsFilesUnstored()
+    {
+        await new GitLfsService().TrackAsync(_path, "*.bin");
+        File.WriteAllBytes(Path.Combine(_path, "first.bin"), _content);
+        File.WriteAllBytes(Path.Combine(_path, "second.bin"), _content);
+        using (var repo = new Repository(_path))
+        {
+            Commands.Stage(repo, "*");
+            Commit(repo, "Two LFS files");
+        }
+        var first = _content.Concat(new byte[] { 1 }).ToArray();
+        var second = _content.Concat(new byte[] { 2 }).ToArray();
+        File.WriteAllBytes(Path.Combine(_path, "first.bin"), first);
+        File.WriteAllBytes(Path.Combine(_path, "second.bin"), second);
+        GitLfsFilter.Shutdown();
+        var service = new GitWorkingTreeService();
+        var before = await service.ReadChangesAsync(_path, ["first.bin"]);
+        Assert.Equal("first.bin", Assert.Single(before.Changes).Path);
+        Assert.Equal(0, GitLfsFilter.RunningProcesses);
+
+        var temporaryFiles = 0;
+        using var watcher = new FileSystemWatcher(Path.Combine(_path, ".git", "lfs", "tmp"));
+        watcher.Created += (_, _) => Interlocked.Increment(ref temporaryFiles);
+        watcher.EnableRaisingEvents = true;
+        await service.StageAsync(_path, "first.bin");
+        var after = await service.ReadChangesAsync(_path, ["first.bin"]);
+        await Task.Delay(300);
+        Assert.Equal("ModifiedInIndex", Assert.Single(after.Changes).State);
+        Assert.InRange(Volatile.Read(ref temporaryFiles), 0, 1);
+        using var updated = new Repository(_path);
+        var firstOid = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(first)).ToLowerInvariant();
+        var secondOid = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(second)).ToLowerInvariant();
+        var pointer = updated.Lookup<Blob>(updated.Index["first.bin"].Id).GetContentText();
+        Assert.Contains(firstOid, pointer);
+        Assert.Equal(first, File.ReadAllBytes(Path.Combine(_path, ".git", "lfs", "objects", firstOid[..2], firstOid[2..4], firstOid)));
+        Assert.False(File.Exists(Path.Combine(_path, ".git", "lfs", "objects", secondOid[..2], secondOid[2..4], secondOid)));
+    }
+
+    [Fact]
     public async Task StatusRefreshDoesNotFeedBackFromLfsWritesIntoAnotherRefresh()
     {
         await new GitLfsService().TrackAsync(_path, "*.bin");

@@ -209,6 +209,7 @@ public partial class MainWindowViewModel
             FileReviewMode = source == "Repository" ? "File" : "Diff";
         }
 
+        if (IsMultiFileReview != (MultiSelectionCount > 1)) UpdateMultiFileContext();
         NotifyCenterReview();
     }
 

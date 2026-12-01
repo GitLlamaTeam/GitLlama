@@ -1,10 +1,30 @@
 using LibGit2Sharp;
+using GitLlama.Core;
 
 namespace GitLlama.Git;
 
 /// <summary>Local working-tree actions. No external Git process is invoked.</summary>
 public sealed class GitWorkingTreeService
 {
+    public Task<GitWorkingTreeStatus> ReadChangesAsync(
+        string repositoryPath, IReadOnlyList<string> paths, CancellationToken ct = default) => Task.Run(() =>
+    {
+        ct.ThrowIfCancellationRequested();
+        if (paths.Count == 0) throw new ArgumentException("Choose at least one file.", nameof(paths));
+        using var repo = new Repository(repositoryPath);
+        using var readOnly = GitLfsFilter.ReadOnly(repo);
+        var changes = repo.RetrieveStatus(new StatusOptions
+        {
+            PathSpec = paths.ToArray(),
+            DisablePathSpecMatch = true,
+            IncludeIgnored = false,
+            RecurseUntrackedDirs = true,
+        }).Where(entry => entry.State != FileStatus.Unaltered && (entry.State & FileStatus.Ignored) == 0)
+            .Select(entry => new ChangedFile(entry.FilePath, entry.State.ToString())).ToArray();
+        ct.ThrowIfCancellationRequested();
+        return new GitWorkingTreeStatus(repo.Info.CurrentOperation.ToString(), changes);
+    }, ct);
+
     public Task StageAsync(string repositoryPath, string filePath, CancellationToken ct = default) =>
         Task.Run(
             () =>
@@ -18,7 +38,27 @@ public sealed class GitWorkingTreeService
                 }
 
                 ct.ThrowIfCancellationRequested();
-                Commands.Stage(repo, filePath);
+                TreeEntryChanges[] changes;
+                // The preflight diff can clean LFS content too. Only index additions
+                // below should store objects, so the comparison hashes without writing.
+                using (GitLfsFilter.ReadOnly(repo))
+                using (var diff = repo.Diff.Compare<TreeChanges>([filePath], true, null,
+                    new CompareOptions { Similarity = SimilarityOptions.None }))
+                    changes = diff.ToArray();
+
+                if (changes.Any(change => change.Status is not (ChangeKind.Added or ChangeKind.Modified
+                    or ChangeKind.Conflicted or ChangeKind.Unmodified or ChangeKind.Deleted)))
+                    throw new InvalidOperationException("The file has an unsupported change type for staging.");
+
+                foreach (var change in changes)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (change.Status == ChangeKind.Deleted || (change.Status == ChangeKind.Conflicted && !change.Exists))
+                        repo.Index.Remove(change.Path);
+                    else if (change.Status is ChangeKind.Added or ChangeKind.Modified or ChangeKind.Conflicted)
+                        repo.Index.Add(change.Path);
+                }
+                repo.Index.Write();
             },
             ct
         );
@@ -116,3 +156,5 @@ public sealed class GitWorkingTreeService
             ct
         );
 }
+
+public sealed record GitWorkingTreeStatus(string Operation, IReadOnlyList<ChangedFile> Changes);

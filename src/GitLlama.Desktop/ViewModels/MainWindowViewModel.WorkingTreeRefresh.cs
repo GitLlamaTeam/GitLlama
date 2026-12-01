@@ -23,17 +23,19 @@ public partial class MainWindowViewModel
         };
     }
 
-    private async Task RefreshWorkingTreeAsync()
+    private async Task RefreshWorkingTreeAsync(IReadOnlyList<string> paths)
     {
+        if (paths.Count == 0) return;
         if (SelectedRepository is not { } repository) return;
         var version = Interlocked.Read(ref _repositorySelectionVersion);
         var refresh = Interlocked.Increment(ref _refreshRevision);
-        var overview = await _sessions.GetSession(repository.Path).RefreshAsync();
+        var status = await _gitActions.ReadChangesAsync(repository.Path, paths);
         if (version != Interlocked.Read(ref _repositorySelectionVersion)
             || refresh != Interlocked.Read(ref _refreshRevision)) return;
 
         // Attribute edits can change which files use LFS, so refresh that metadata as well.
-        if (overview.Changes.Any(file => Path.GetFileName(file.Path) == ".gitattributes"))
+        if (paths.Any(path => Path.GetFileName(path) == ".gitattributes")
+            || WorkingFiles.Any(file => file.State.Contains("Renamed", StringComparison.Ordinal)))
         {
             await RefreshAsync();
             return;
@@ -42,6 +44,11 @@ public partial class MainWindowViewModel
         using (BeginContextSnapshot())
         {
             var selectedPath = SelectedWorkingFile?.Path;
+            var changedPaths = paths.ToHashSet(StringComparer.Ordinal);
+            var changes = WorkingFiles.Where(file => !changedPaths.Contains(file.Path))
+                .Select(file => new ChangedFile(file.Path, file.State)).Concat(status.Changes)
+                .OrderBy(file => file.Path, StringComparer.Ordinal).ToArray();
+            var overview = new RepositoryOverview([], changes, [], status.Operation);
             UpdateWorkingTree(overview);
             SelectedWorkingFile = WorkingFiles.FirstOrDefault(file => file.Path == selectedPath);
         }

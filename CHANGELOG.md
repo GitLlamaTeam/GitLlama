@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.4 - 2026-12-01
+
+- Fix phantom file selections and multi-file diff mode remaining active after returning to one selected file. Keep staged and unstaged selections on the correct side and remove duplicate or outdated selections.
+- Reduce LFS staging overhead by making the preliminary comparison read-only and refreshing status only for the affected files, avoiding repeated object writes and scans of unrelated modified assets.
+- Isolate submodule tests that change process-wide Git settings and preserve inherited configuration during local submodule cloning.
+
 ## 0.4.3 - 2026-11-29
 
 - Fix a crash when switching between staged and unstaged files with multiple inspector views sharing the same selection.

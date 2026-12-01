@@ -4006,7 +4006,7 @@ public partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            await RefreshWorkingTreeAsync();
+            await RefreshWorkingTreeAsync([path]);
             if (SelectedRepository?.Path == repo.Path)
             {
                 IsWorkingTreeInspector = true;

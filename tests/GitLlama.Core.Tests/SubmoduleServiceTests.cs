@@ -4,6 +4,10 @@ using Xunit;
 
 namespace GitLlama.Core.Tests;
 
+[CollectionDefinition("Process environment", DisableParallelization = true)]
+public sealed class ProcessEnvironmentCollection;
+
+[Collection("Process environment")]
 public sealed class SubmoduleServiceTests : IDisposable
 {
     private readonly string _root = Path.Combine(
@@ -143,18 +147,10 @@ public sealed class SubmoduleServiceTests : IDisposable
     // Git blocks cloning submodules from local paths by default; these tests use local repositories.
     private static IDisposable AllowLocalSubmoduleClones()
     {
-        var names = new[] { "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0" };
-        var previous = names.ToDictionary(name => name, Environment.GetEnvironmentVariable);
-        Environment.SetEnvironmentVariable("GIT_CONFIG_COUNT", "1");
-        Environment.SetEnvironmentVariable("GIT_CONFIG_KEY_0", "protocol.file.allow");
-        Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_0", "always");
-        return new Restore(() =>
-        {
-            foreach (var (name, value) in previous)
-            {
-                Environment.SetEnvironmentVariable(name, value);
-            }
-        });
+        const string name = "GIT_ALLOW_PROTOCOL";
+        var previous = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, "file");
+        return new Restore(() => Environment.SetEnvironmentVariable(name, previous));
     }
 
     private sealed class Restore(Action restore) : IDisposable

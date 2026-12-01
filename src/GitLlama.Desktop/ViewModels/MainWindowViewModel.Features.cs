@@ -433,7 +433,7 @@ public partial class MainWindowViewModel
         }
     }
 
-    private async Task RunFeatureMutationAsync(Func<string, Task> action, string success, bool workingTreeOnly = false)
+    private async Task RunFeatureMutationAsync(Func<string, Task> action, string success, IReadOnlyList<string>? workingTreePaths = null)
     {
         var repository = SelectedRepository;
         if (repository is null)
@@ -457,7 +457,7 @@ public partial class MainWindowViewModel
                 return;
             }
 
-            if (workingTreeOnly) await RefreshWorkingTreeAsync();
+            if (workingTreePaths is not null) await RefreshWorkingTreeAsync(workingTreePaths);
             else await RefreshAsync();
             Status = success;
         }
@@ -625,7 +625,7 @@ public partial class MainWindowViewModel
                 }
             },
             unstage ? "Files unstaged." : "Files staged.",
-            workingTreeOnly: true
+            workingTreePaths: files
         );
     }
 

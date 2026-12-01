@@ -257,6 +257,51 @@ public sealed class WorkspaceTests
     }
 
     [AvaloniaFact]
+    public async Task OpeningAnUnstagedFileAfterAStagedFileDoesNotLeaveAPhantomSelection()
+    {
+        using var fixture = new WorkspaceFixture();
+        File.WriteAllText(Path.Combine(fixture.RepositoryPath, "extra.cs"), "// extra\n");
+        var vm = await fixture.OpenAsync();
+        vm.AutoRefresh = false;
+        await vm.SetFileStagedAsync(vm.UnstagedFiles.First(), true);
+        vm.IsWorkingTreeInspector = true;
+        var inspector = new InspectorView();
+        var window = new Window { Width = 500, Height = 1000, DataContext = vm, Content = inspector };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var staged = inspector.FindControl<ListBox>("StagedFileList")!;
+            var unstaged = inspector.FindControl<ListBox>("UnstagedFileList")!;
+            ClickInspectorFile(window, staged, 0);
+            vm.SelectedWorkingFile = vm.UnstagedFiles.First();
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(vm.ReviewStagedPatch);
+            Assert.Empty(vm.SelectedStagedFiles);
+            Assert.Single(vm.SelectedUnstagedFiles);
+            ClickInspectorFile(window, staged, 0);
+            Assert.Single(vm.SelectedStagedFiles);
+            Assert.False(vm.IsMultiFileReview);
+            ClickInspectorFile(window, unstaged, 0);
+            Assert.Single(vm.SelectedUnstagedFiles);
+            Assert.False(vm.IsMultiFileReview);
+            ClickInspectorFile(window, unstaged, 1, shift: true);
+            Assert.Equal(2, vm.SelectedUnstagedFiles.Count);
+            Assert.Equal("2 selected files", vm.ReviewTitle);
+            vm.SelectedUnstagedFiles.Add(vm.SelectedUnstagedFiles.First() with { });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, vm.SelectedUnstagedFiles.Count);
+            await vm.RefreshCommand.ExecuteAsync(null);
+            ClickInspectorFile(window, unstaged, 0);
+            Assert.Single(vm.SelectedUnstagedFiles);
+            Assert.False(vm.IsMultiFileReview);
+            vm.ReviewFileCommand.Execute(null);
+            Assert.Equal("File", vm.FileReviewMode);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task InspectorCanSwitchBetweenUnstagedAndStagedFiles()
     {
         using var fixture = new WorkspaceFixture();
@@ -297,8 +342,10 @@ public sealed class WorkspaceTests
         finally { window.Close(); }
     }
 
-    [AvaloniaFact]
-    public async Task InspectorShiftSelectionStagesAndUnstagesOnlySelectedFiles()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InspectorShiftSelectionStagesAndUnstagesOnlySelectedFiles(bool multipleInspectors)
     {
         using var fixture = new WorkspaceFixture();
         File.WriteAllText(Path.Combine(fixture.RepositoryPath, "extra.cs"), "// Leave this file unstaged\n");
@@ -311,6 +358,13 @@ public sealed class WorkspaceTests
         layout.Children.Add(inspector);
         Grid.SetColumn(review, 1);
         layout.Children.Add(review);
+        if (multipleInspectors)
+        {
+            layout.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(400)));
+            var second = new InspectorView();
+            Grid.SetColumn(second, 2);
+            layout.Children.Add(second);
+        }
         var window = new Window { Width = 1300, Height = 850, DataContext = vm, Content = layout };
         try
         {

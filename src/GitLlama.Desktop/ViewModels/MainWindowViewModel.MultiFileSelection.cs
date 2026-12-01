@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GitLlama.Git;
+using Avalonia.Threading;
 
 namespace GitLlama.Desktop.ViewModels;
 
@@ -22,6 +23,8 @@ public partial class MainWindowViewModel
     private long _multiFilePreviewRevision;
     private string _multiFilePreviewContext = "";
     private bool _clearingInspectorSelection;
+    private bool _inspectorSelectionReconcileQueued;
+    private bool _reconcilingInspectorSelection;
     [ObservableProperty] private bool isMultiFileReview;
     [ObservableProperty] private string multiFileFeedback = "";
     public bool HasWorkingFileSelection => SelectedStagedFiles.Count + SelectedUnstagedFiles.Count > 0;
@@ -35,15 +38,32 @@ public partial class MainWindowViewModel
     public bool CanInspectorUnstage => SelectedStagedFiles.Count > 1 || (!HasMultipleWorkingFileSelection && HasStagedFiles);
     public string ReviewTitle => IsMultiFileReview ? $"{MultiSelectionCount} selected files" : ReviewPath;
     public bool IsSingleFileReview => !IsMultiFileReview;
-    private int MultiSelectionCount => ReviewSource == "Working"
-        ? (ReviewStagedPatch ? SelectedStagedFiles.Count : SelectedUnstagedFiles.Count) : SelectedCommitFiles.Count;
+    private int MultiSelectionCount => ReviewSource switch
+    {
+        "Working" => ReviewStagedPatch ? SelectedStagedFiles.Count : SelectedUnstagedFiles.Count,
+        "Commit" => SelectedCommitFiles.Count,
+        _ => 0,
+    };
 
     private void InitializeMultiFileSelection()
     {
-        SelectedStagedFiles.CollectionChanged += (_, _) => NotifyInspectorSelectionActions();
-        SelectedUnstagedFiles.CollectionChanged += (_, _) => NotifyInspectorSelectionActions();
+        SelectedStagedFiles.CollectionChanged += (_, _) => InspectorSelectionChanged();
+        SelectedUnstagedFiles.CollectionChanged += (_, _) => InspectorSelectionChanged();
+        SelectedCommitFiles.CollectionChanged += (_, _) => InspectorSelectionChanged();
         StagedFiles.CollectionChanged += (_, _) => NotifyInspectorSelectionActions();
         UnstagedFiles.CollectionChanged += (_, _) => NotifyInspectorSelectionActions();
+    }
+
+    private void InspectorSelectionChanged()
+    {
+        NotifyInspectorSelectionActions();
+        if (_inspectorSelectionReconcileQueued || _reconcilingInspectorSelection) return;
+        _inspectorSelectionReconcileQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _inspectorSelectionReconcileQueued = false;
+            if (!_disposed && !IsUpdatingContextSnapshot) ReconcileInspectorSelection(refreshPreviews: false);
+        });
     }
 
     private void NotifyInspectorSelectionActions()
@@ -120,12 +140,29 @@ public partial class MainWindowViewModel
         }
     }
 
-    internal void ReconcileInspectorSelection()
+    internal void ReconcileInspectorSelection(bool refreshPreviews = true)
     {
-        foreach (var item in SelectedStagedFiles.Where(item => !StagedFiles.Contains(item)).ToArray()) SelectedStagedFiles.Remove(item);
-        foreach (var item in SelectedUnstagedFiles.Where(item => !UnstagedFiles.Contains(item)).ToArray()) SelectedUnstagedFiles.Remove(item);
-        foreach (var item in SelectedCommitFiles.Where(item => !HistoryFileRows.Contains(item)).ToArray()) SelectedCommitFiles.Remove(item);
-        if (IsMultiFileReview) UpdateMultiFileContext();
+        if (_reconcilingInspectorSelection) return;
+        _reconcilingInspectorSelection = true;
+        try
+        {
+            var changed = ReconcileFileSelection(SelectedStagedFiles, StagedFiles, file => file.Path);
+            changed |= ReconcileFileSelection(SelectedUnstagedFiles, UnstagedFiles, file => file.Path);
+            changed |= ReconcileFileSelection(SelectedCommitFiles, HistoryFileRows, file => file.Path);
+            if (changed || (IsMultiFileReview && (refreshPreviews || MultiSelectionCount < 2))) UpdateMultiFileContext();
+        }
+        finally { _reconcilingInspectorSelection = false; }
+    }
+
+    private static bool ReconcileFileSelection<T>(ObservableCollection<T> selection, IEnumerable<T> rows, Func<T, string> path)
+        where T : class
+    {
+        if (selection.Count == 0) return false;
+        var current = rows.ToDictionary(path, StringComparer.Ordinal);
+        var desired = selection.Select(file => current.GetValueOrDefault(path(file))).OfType<T>().DistinctBy(path).ToArray();
+        if (selection.SequenceEqual(desired)) return false;
+        CollectionUpdates.Sync(selection, desired, path);
+        return true;
     }
 
     [RelayCommand]
@@ -161,7 +198,7 @@ public partial class MainWindowViewModel
             foreach (var path in paths)
                 if (unstage) await _gitActions.UnstageAsync(repository, path);
                 else await _gitActions.StageAsync(repository, path);
-        }, $"{paths.Length} files {(unstage ? "unstaged" : "staged")}.", workingTreeOnly: true);
+        }, $"{paths.Length} files {(unstage ? "unstaged" : "staged")}.", workingTreePaths: paths);
     }
 
     internal async Task DiscardInspectorFilesAsync(string[] paths)

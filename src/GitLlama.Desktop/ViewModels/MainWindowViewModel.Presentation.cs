@@ -167,6 +167,13 @@ public partial class MainWindowViewModel
 
     partial void OnSelectedWorkingFileChanged(WorkingFileRow? value)
     {
+        // Navigation and refreshes can select a file while the previous side is still active.
+        // Never insert an unstaged-only row into the staged list (or the reverse).
+        if (value is not null && !IsUpdatingContextSnapshot)
+        {
+            if (ReviewStagedPatch && !value.IsStaged) ReviewStagedPatch = false;
+            else if (!ReviewStagedPatch && !value.IsUnstaged && value.IsStaged) ReviewStagedPatch = true;
+        }
         SynchronizeInspectorSelection(ReviewStagedPatch ? SelectedStagedFiles : SelectedUnstagedFiles, value);
         SelectedChangeLine = value?.Line;
         OnPropertyChanged(nameof(HasSelectedWorkingFile));
