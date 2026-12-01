@@ -25,7 +25,7 @@ jobs:
           - { os: ubuntu-latest, rid: linux-x64, archive: tar.gz }
           - { os: ubuntu-latest, rid: linux-arm64, archive: tar.gz }
           - { os: macos-15-intel, rid: osx-x64, archive: tar.gz }
-          - { os: macos-15, rid: osx-arm64, archive: tar.gz }
+          - { os: macos-15-intel, rid: osx-arm64, archive: tar.gz }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
