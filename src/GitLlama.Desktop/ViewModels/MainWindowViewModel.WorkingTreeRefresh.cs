@@ -6,6 +6,9 @@ public partial class MainWindowViewModel
 {
     private void UpdateWorkingTree(RepositoryOverview overview)
     {
+        var stagedSelection = SelectedStagedFiles.Select(file => file.Path).ToArray();
+        var unstagedSelection = SelectedUnstagedFiles.Select(file => file.Path).ToArray();
+        using var selectionUpdate = BeginContextSnapshot();
         _changePaths.Clear();
         foreach (var change in overview.Changes)
             _changePaths[$"{change.State}  {change.Path}"] = change.Path;
@@ -13,6 +16,10 @@ public partial class MainWindowViewModel
         var rows = overview.Changes.Select(WorkingFileRow.From).Select(WithLfs).ToArray();
         CollectionUpdates.Sync(WorkingFiles, rows, file => file.Path);
         CollectionUpdates.Sync(ChangeLines, rows.Select(file => file.Line), line => line);
+        // Source replacements can clear or shift a bound ListBox selection. Restore
+        // the paths selected before the update using the current row instances.
+        ReconcileFileSelection(SelectedStagedFiles, StagedFiles, file => file.Path, stagedSelection);
+        ReconcileFileSelection(SelectedUnstagedFiles, UnstagedFiles, file => file.Path, unstagedSelection);
         RepositoryOperation = overview.Operation;
         StagedFileCount = WorkingFiles.Count(file => file.IsStaged);
         StagingSummary = StagedFileCount switch

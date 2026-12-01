@@ -154,12 +154,14 @@ public partial class MainWindowViewModel
         finally { _reconcilingInspectorSelection = false; }
     }
 
-    private static bool ReconcileFileSelection<T>(ObservableCollection<T> selection, IEnumerable<T> rows, Func<T, string> path)
+    private static bool ReconcileFileSelection<T>(ObservableCollection<T> selection, IEnumerable<T> rows, Func<T, string> path,
+        IReadOnlyList<string>? selectedPaths = null)
         where T : class
     {
-        if (selection.Count == 0) return false;
+        if (selection.Count == 0 && selectedPaths is null) return false;
         var current = rows.ToDictionary(path, StringComparer.Ordinal);
-        var desired = selection.Select(file => current.GetValueOrDefault(path(file))).OfType<T>().DistinctBy(path).ToArray();
+        var paths = selectedPaths ?? selection.Select(path).ToArray();
+        var desired = paths.Select(key => current.GetValueOrDefault(key)).OfType<T>().DistinctBy(path).ToArray();
         if (selection.SequenceEqual(desired)) return false;
         CollectionUpdates.Sync(selection, desired, path);
         return true;

@@ -256,6 +256,76 @@ public sealed class WorkspaceTests
         Assert.False(openedDiff);
     }
 
+    [AvaloniaTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RefreshWithNewStagedFilesPreservesSelectedPaths(int selectedCount)
+    {
+        using var fixture = new WorkspaceFixture();
+        using (var repo = new Repository(fixture.RepositoryPath)) Commands.Stage(repo, "src/Auth.cs");
+        File.AppendAllText(Path.Combine(fixture.RepositoryPath, "src/Auth.cs"), "// unstaged edit\n");
+        if (selectedCount == 2)
+        {
+            File.WriteAllText(Path.Combine(fixture.RepositoryPath, "src/ZSelected.cs"), "// staged\n");
+            using (var repo = new Repository(fixture.RepositoryPath)) Commands.Stage(repo, "src/ZSelected.cs");
+            File.AppendAllText(Path.Combine(fixture.RepositoryPath, "src/ZSelected.cs"), "// unstaged\n");
+        }
+        var vm = await fixture.OpenAsync();
+        vm.AutoRefresh = false;
+        vm.IsWorkingTreeInspector = true;
+        var inspector = new InspectorView();
+        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("500,500") };
+        layout.Children.Add(inspector);
+        var second = new InspectorView();
+        Grid.SetColumn(second, 1);
+        layout.Children.Add(second);
+        var window = new Window { Width = 1000, Height = 1000, DataContext = vm, Content = layout };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var staged = inspector.FindControl<ListBox>("StagedFileList")!;
+            ClickInspectorFile(window, staged, 0);
+            Assert.Equal("src/Auth.cs", Assert.Single(vm.SelectedStagedFiles).Path);
+            foreach (var count in new[] { 3, 200 })
+            {
+                var auth = vm.StagedFiles.Single(file => file.Path == "src/Auth.cs");
+                ClickInspectorFile(window, staged, vm.StagedFiles.IndexOf(auth));
+                if (selectedCount == 2) ClickInspectorFile(window, staged, staged.ItemCount - 1, shift: true);
+                var selectedPaths = vm.SelectedStagedFiles.Select(file => file.Path).ToArray();
+                var activePath = vm.SelectedWorkingFile!.Path;
+                Assert.Equal(selectedCount, selectedPaths.Length);
+                using (var repo = new Repository(fixture.RepositoryPath))
+                {
+                    for (var index = 0; index < count; index++)
+                    {
+                        var path = $"Added{index:D3}.txt";
+                        File.WriteAllText(Path.Combine(fixture.RepositoryPath, path), "new staged file\n");
+                        Commands.Stage(repo, path);
+                    }
+                    File.AppendAllText(Path.Combine(fixture.RepositoryPath, "src/Auth.cs"), "// restaged\n");
+                    Commands.Stage(repo, "src/Auth.cs");
+                    if (selectedCount == 2) Commands.Stage(repo, "src/ZSelected.cs");
+                }
+                await vm.RefreshCommand.ExecuteAsync(null);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(selectedPaths, vm.SelectedStagedFiles.Select(file => file.Path));
+                Assert.Equal(selectedCount > 1, vm.IsMultiFileReview);
+                Assert.Equal(activePath, vm.SelectedWorkingFile!.Path);
+                ClickInspectorFile(window, staged, 0);
+                Assert.Single(vm.SelectedStagedFiles);
+                Assert.False(vm.IsMultiFileReview);
+                vm.ReviewFileCommand.Execute(null);
+                Assert.Equal("File", vm.FileReviewMode);
+                ClickInspectorFile(window, staged, 1, shift: true);
+                Assert.Equal(2, vm.SelectedStagedFiles.Count);
+                ClickInspectorFile(window, staged, staged.ItemCount - 1);
+                Assert.Single(vm.SelectedStagedFiles);
+            }
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task OpeningAnUnstagedFileAfterAStagedFileDoesNotLeaveAPhantomSelection()
     {
