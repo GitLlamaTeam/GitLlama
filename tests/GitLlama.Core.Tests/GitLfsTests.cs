@@ -45,15 +45,19 @@ public sealed class GitLfsTests : IDisposable
         Assert.Equal("first.bin", Assert.Single(before.Changes).Path);
         Assert.Equal(0, GitLfsFilter.RunningProcesses);
 
-        var temporaryFiles = 0;
-        using var watcher = new FileSystemWatcher(Path.Combine(_path, ".git", "lfs", "tmp"));
-        watcher.Created += (_, _) => Interlocked.Increment(ref temporaryFiles);
+        var temporaryFiles = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        using var watcher = new FileSystemWatcher(Path.Combine(_path, ".git", "lfs", "tmp"))
+        {
+            NotifyFilter = NotifyFilters.FileName,
+        };
+        // macOS can report the same creation more than once. Count actual files.
+        watcher.Created += (_, e) => temporaryFiles.TryAdd(e.FullPath, 0);
         watcher.EnableRaisingEvents = true;
         await service.StageAsync(_path, "first.bin");
         var after = await service.ReadChangesAsync(_path, ["first.bin"]);
         await Task.Delay(300);
         Assert.Equal("ModifiedInIndex", Assert.Single(after.Changes).State);
-        Assert.InRange(Volatile.Read(ref temporaryFiles), 0, 1);
+        Assert.InRange(temporaryFiles.Count, 0, 1);
         using var updated = new Repository(_path);
         var firstOid = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(first)).ToLowerInvariant();
         var secondOid = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(second)).ToLowerInvariant();
