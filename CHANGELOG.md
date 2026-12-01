@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.5 - 2026-12-01
+
+- Preserve selected file paths when refreshing staged changes, including partially staged files whose rows are replaced and large updates that rebuild the lists. Keep single-file and multi-file selection counts correct and allow switching back to File mode.
+- Count distinct temporary files in the LFS staging regression so repeated macOS filesystem notifications do not cause false failures.
+- Run regular macOS CI on pinned macOS 15 Intel runners to avoid macOS ARM64 runner capacity cancellations.
+
 ## 0.4.4 - 2026-12-01
 
 - Fix phantom file selections and multi-file diff mode remaining active after returning to one selected file. Keep staged and unstaged selections on the correct side and remove duplicate or outdated selections.
