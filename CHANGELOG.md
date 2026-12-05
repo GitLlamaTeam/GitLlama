@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.6 - 2026-12-05
+
+- Add confirmed Discard line and Discard hunk actions beside the staging controls in unstaged text diffs. Preserve staged content and other edits, reject stale diffs and Git LFS pointer changes, and use atomic file replacement so a failed write preserves the original file.
+- Treat file paths literally when loading and applying partial diffs, including names containing brackets and other pattern characters.
+- Cover partial discard of added and deleted lines, separate hunks, new and deleted files, checkout line endings, locked files, and confirmation cancellation.
+
 ## 0.4.5 - 2026-12-01
 
 - Preserve selected file paths when refreshing staged changes, including partially staged files whose rows are replaced and large updates that rebuild the lists. Keep single-file and multi-file selection counts correct and allow switching back to File mode.

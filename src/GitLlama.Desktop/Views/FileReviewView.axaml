@@ -78,6 +78,20 @@
                         Content="{Binding ApplyHunkLabel}"
                         Command="{Binding ApplySelectedHunkCommand}"
                         IsVisible="{Binding IsWorkingDiffReview}" />
+
+                <Button x:Name="DiscardLineButton"
+                        Classes="workspace review-action"
+                        Foreground="#F48771"
+                        Content="Discard line…"
+                        Command="{Binding DiscardSelectedLineCommand}"
+                        IsVisible="{Binding IsUnstagedDiffReview}" />
+
+                <Button x:Name="DiscardHunkButton"
+                        Classes="workspace review-action"
+                        Foreground="#F48771"
+                        Content="Discard hunk…"
+                        Command="{Binding DiscardSelectedHunkCommand}"
+                        IsVisible="{Binding IsUnstagedDiffReview}" />
             </WrapPanel>
         </Border>
 

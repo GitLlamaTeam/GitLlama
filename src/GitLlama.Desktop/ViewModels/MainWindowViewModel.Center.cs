@@ -172,6 +172,9 @@ public partial class MainWindowViewModel
     public bool IsContentReview => !IsDiffReview && !IsHistoryMode;
     public bool IsWorkingFileReview => ReviewSource == "Working";
     public bool IsWorkingDiffReview => IsFileReview && IsWorkingFileReview && IsDiffReview && !IsMultiFileReview;
+    public bool IsUnstagedDiffReview => IsWorkingDiffReview && !ReviewStagedPatch;
+    public bool CanDiscardSelectedLine => IsUnstagedDiffReview && CanApplySelectedLine && SelectedWorkingFile?.IsLfs == false;
+    public bool CanDiscardSelectedHunk => IsUnstagedDiffReview && CanApplySelectedHunk && SelectedWorkingFile?.IsLfs == false;
     public string ApplyLineLabel => ReviewStagedPatch ? "Unstage line" : "Stage line";
     public string ApplyHunkLabel => ReviewStagedPatch ? "Unstage hunk" : "Stage hunk";
     public bool CanApplySelectedLine =>
@@ -238,10 +241,13 @@ public partial class MainWindowViewModel
             var name in new[]
             {
                 nameof(IsWorkingDiffReview),
+                nameof(IsUnstagedDiffReview),
                 nameof(ApplyLineLabel),
                 nameof(ApplyHunkLabel),
                 nameof(CanApplySelectedLine),
                 nameof(CanApplySelectedHunk),
+                nameof(CanDiscardSelectedLine),
+                nameof(CanDiscardSelectedHunk),
             }
         )
         {
@@ -250,6 +256,8 @@ public partial class MainWindowViewModel
 
         ApplySelectedLineCommand.NotifyCanExecuteChanged();
         ApplySelectedHunkCommand.NotifyCanExecuteChanged();
+        DiscardSelectedLineCommand.NotifyCanExecuteChanged();
+        DiscardSelectedHunkCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnIsFileReviewChanged(bool value)

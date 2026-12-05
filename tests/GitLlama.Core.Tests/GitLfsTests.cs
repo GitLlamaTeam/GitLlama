@@ -25,6 +25,25 @@ public sealed class GitLfsTests : IDisposable
     }
 
     [Fact]
+    public async Task PartialDiscardRefusesLfsPointerDiffsAndPreservesTheWorkingAsset()
+    {
+        await new GitLfsService().TrackAsync(_path, "*.txt");
+        var file = Path.Combine(_path, "asset.txt");
+        File.WriteAllText(file, string.Concat(Enumerable.Repeat("asset content\n", 1000)));
+        using (var repo = new Repository(_path)) Commands.Stage(repo, "*");
+        File.AppendAllText(file, "working change\n");
+        var before = File.ReadAllBytes(file);
+        var index = File.ReadAllBytes(Path.Combine(_path, ".git", "index"));
+        var diff = await new GitDiffService().GetFileDiffAsync(_path, "asset.txt");
+        var selected = GitPartialStageService.Lines(diff.UnstagedPatch).Where(line => line.IsChange).Select(line => line.Index).ToArray();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new GitPartialStageService().DiscardAsync(_path, "asset.txt", diff.UnstagedPatch, selected));
+        Assert.Contains("LFS", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(file));
+        Assert.Equal(index, File.ReadAllBytes(Path.Combine(_path, ".git", "index")));
+    }
+
+    [Fact]
     public async Task StagingAndTargetedStatusLeaveOtherModifiedLfsFilesUnstored()
     {
         await new GitLfsService().TrackAsync(_path, "*.bin");

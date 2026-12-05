@@ -132,6 +132,9 @@ public sealed partial class GitLfsService
     /// <summary>Whether any .gitattributes in the repository routes files through LFS.</summary>
     public static bool UsesLfs(Repository repository) => TrackedPatterns(repository).Count > 0;
 
+    internal static bool IsLfsPath(Repository repository, string path) =>
+        TrackedAttributes(repository).Any(entry => entry.Rule.Matches(path));
+
     /// <summary>Starts tracking files that match <paramref name="pattern"/>, such as "*.psd", in .gitattributes.</summary>
     public Task TrackAsync(string path, string pattern, CancellationToken ct = default) =>
         GitSystemTransport.RunAsync(path, ["lfs", "track", "--", ValidPattern(pattern)], Local, ct);

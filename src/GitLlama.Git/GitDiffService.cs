@@ -25,13 +25,14 @@ public sealed class GitDiffService
 
                 var paths = new[] { relativePath };
                 var options = new CompareOptions { ContextLines = 3 };
+                var literalPaths = new ExplicitPathsOptions { ShouldFailOnUnmatchedPath = false };
                 var headTree = repository.Head.Tip?.Tree;
                 cancellationToken.ThrowIfCancellationRequested();
 
-                using var staged = repository.Diff.Compare<Patch>(headTree, DiffTargets.Index, paths, null, options);
+                using var staged = repository.Diff.Compare<Patch>(headTree, DiffTargets.Index, paths, literalPaths, options);
                 // LibGit2Sharp compares the index against the working directory directly.
                 // Include untracked content instead of fabricating patches from text files.
-                using var unstaged = repository.Diff.Compare<Patch>(paths, includeUntracked: true);
+                using var unstaged = repository.Diff.Compare<Patch>(paths, true, literalPaths);
                 cancellationToken.ThrowIfCancellationRequested();
                 return new GitFileDiff(relativePath, staged.Content, unstaged.Content);
             },

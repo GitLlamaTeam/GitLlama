@@ -183,6 +183,124 @@ public sealed class CompletionWorkflowTests
     }
 
     [Fact]
+    public async Task PartialDiscardPreservesStagedChangesAndOtherUnstagedLines()
+    {
+        using var fixture = new Fixture();
+        var file = Path.Combine(fixture.Path, "file.txt");
+        File.AppendAllText(file, "staged\n");
+        using (var repo = new Repository(fixture.Path)) Commands.Stage(repo, "file.txt");
+        var index = File.ReadAllBytes(Path.Combine(fixture.Path, ".git", "index"));
+        File.WriteAllText(file, "one\nfirst addition\ntwo\nsecond addition\nthree\nstaged\n");
+        var diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        var selected = GitPartialStageService.Lines(diff.UnstagedPatch).Single(line => line.Text == "+first addition");
+        var service = new GitPartialStageService();
+        await service.DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch, [selected.Index]);
+        Assert.Equal("one\ntwo\nsecond addition\nthree\nstaged\n", File.ReadAllText(file));
+        Assert.Equal(index, File.ReadAllBytes(Path.Combine(fixture.Path, ".git", "index")));
+        diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        await service.DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch,
+            GitPartialStageService.Lines(diff.UnstagedPatch).Where(line => line.IsChange).Select(line => line.Index).ToArray());
+        Assert.Equal(fixture.Original + "staged\n", File.ReadAllText(file));
+        Assert.Equal(index, File.ReadAllBytes(Path.Combine(fixture.Path, ".git", "index")));
+    }
+
+    [Fact]
+    public async Task PartialDiscardRestoresADeletedLineAndRejectsStaleDiffs()
+    {
+        using var fixture = new Fixture();
+        var file = Path.Combine(fixture.Path, "file.txt");
+        File.WriteAllText(file, "one\nreplacement\nthree\n");
+        var diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        var selected = GitPartialStageService.Lines(diff.UnstagedPatch).Single(line => line.Text == "-two");
+        var service = new GitPartialStageService();
+        File.AppendAllText(file, "later edit\n");
+        var before = File.ReadAllBytes(file);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch, [selected.Index]));
+        Assert.Equal(before, File.ReadAllBytes(file));
+        diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        selected = GitPartialStageService.Lines(diff.UnstagedPatch).Single(line => line.Text == "-two");
+        await service.DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch, [selected.Index]);
+        Assert.Equal("one\ntwo\nreplacement\nthree\nlater edit\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task PartialDiscardHunkLeavesOtherHunksAndPreservesCrLf()
+    {
+        using var fixture = new Fixture();
+        var file = Path.Combine(fixture.Path, "file.txt");
+        var original = string.Concat(Enumerable.Range(1, 30).Select(number => $"line {number}\n"));
+        using (var repo = new Repository(fixture.Path))
+        {
+            File.WriteAllText(file, original);
+            Commands.Stage(repo, "file.txt");
+            repo.Config.Set("core.autocrlf", true);
+        }
+        var working = original.Replace("line 2\n", "first edit\n").Replace("line 28\n", "second edit\n").Replace("\n", "\r\n");
+        File.WriteAllText(file, working);
+        var diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        var lines = GitPartialStageService.Lines(diff.UnstagedPatch);
+        var hunk = lines.First(line => line.IsChange).Hunk;
+        await new GitPartialStageService().DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch,
+            lines.Where(line => line.IsChange && line.Hunk == hunk).Select(line => line.Index).ToArray());
+        Assert.Equal(original.Replace("line 28\n", "second edit\n").Replace("\n", "\r\n"), File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task PartialDiscardHandlesNewAndDeletedFilesWithoutChangingTheIndex()
+    {
+        using var fixture = new Fixture();
+        var service = new GitPartialStageService();
+        var index = File.ReadAllBytes(Path.Combine(fixture.Path, ".git", "index"));
+        var file = Path.Combine(fixture.Path, "new.txt");
+        File.WriteAllText(file, "alpha\nbeta");
+        var diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "new.txt");
+        var lines = GitPartialStageService.Lines(diff.UnstagedPatch);
+        await service.DiscardAsync(fixture.Path, "new.txt", diff.UnstagedPatch, [lines.Single(line => line.Text == "+alpha").Index]);
+        Assert.Equal("beta", File.ReadAllText(file));
+        diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "new.txt");
+        await service.DiscardAsync(fixture.Path, "new.txt", diff.UnstagedPatch,
+            GitPartialStageService.Lines(diff.UnstagedPatch).Where(line => line.IsChange).Select(line => line.Index).ToArray());
+        Assert.False(File.Exists(file));
+        File.Delete(Path.Combine(fixture.Path, "file.txt"));
+        diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        await service.DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch,
+            [GitPartialStageService.Lines(diff.UnstagedPatch).Single(line => line.Text == "-two").Index]);
+        Assert.Equal("two\n", File.ReadAllText(Path.Combine(fixture.Path, "file.txt")));
+        Assert.Equal(index, File.ReadAllBytes(Path.Combine(fixture.Path, ".git", "index")));
+    }
+
+    [Fact]
+    public async Task PartialDiscardTreatsTheFileNameAsALiteralPath()
+    {
+        using var fixture = new Fixture();
+        var file = Path.Combine(fixture.Path, "note[1].txt");
+        var other = Path.Combine(fixture.Path, "note1.txt");
+        File.WriteAllText(file, "keep\ndiscard\n");
+        File.WriteAllText(other, "other file\n");
+        var diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "note[1].txt");
+        var line = GitPartialStageService.Lines(diff.UnstagedPatch).Single(line => line.Text == "+discard");
+        await new GitPartialStageService().DiscardAsync(fixture.Path, "note[1].txt", diff.UnstagedPatch, [line.Index]);
+        Assert.Equal("keep\n", File.ReadAllText(file));
+        Assert.Equal("other file\n", File.ReadAllText(other));
+    }
+
+    [Fact]
+    public async Task PartialDiscardKeepsALockedFileIntact()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var fixture = new Fixture();
+        var file = Path.Combine(fixture.Path, "file.txt");
+        File.AppendAllText(file, "addition\n");
+        var before = File.ReadAllBytes(file);
+        var diff = await new GitDiffService().GetFileDiffAsync(fixture.Path, "file.txt");
+        using var locked = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await Assert.ThrowsAnyAsync<IOException>(() => new GitPartialStageService().DiscardAsync(fixture.Path, "file.txt", diff.UnstagedPatch,
+            [GitPartialStageService.Lines(diff.UnstagedPatch).Single(line => line.Text == "+addition").Index]));
+        Assert.Equal(before, File.ReadAllBytes(file));
+        Assert.Empty(Directory.GetFiles(fixture.Path, ".gitllama-discard-*"));
+    }
+
+    [Fact]
     public async Task PartialNewFileCanBeUnstagedAndCrLfIsPreserved()
     {
         using var fixture = new Fixture();

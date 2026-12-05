@@ -656,6 +656,37 @@ public partial class MainWindowViewModel
     [RelayCommand(CanExecute = nameof(CanApplySelectedHunk))]
     private Task ApplySelectedHunkAsync() => ApplyPartialAsync(true);
 
+    [RelayCommand(CanExecute = nameof(CanDiscardSelectedLine))]
+    private Task DiscardSelectedLineAsync() => DiscardPartialAsync(false);
+
+    [RelayCommand(CanExecute = nameof(CanDiscardSelectedHunk))]
+    private Task DiscardSelectedHunkAsync() => DiscardPartialAsync(true);
+
+    private async Task DiscardPartialAsync(bool hunk)
+    {
+        if (IsFeatureBusy || !IsUnstagedDiffReview || SelectedWorkingFile is not { IsLfs: false } file
+            || SelectedPatchLine is not { } selected) return;
+        var expected = UnstagedDiffText;
+        var branch = CurrentBranch;
+        var indexes = hunk
+            ? PatchLines.Where(line => line.Hunk == selected.Hunk && line.IsChange).Select(line => line.Index).ToArray()
+            : [selected.Index];
+        var target = hunk ? "hunk" : "line";
+        if (!await ConfirmActionAsync($"Discard selected {target}?",
+                $"Discard the selected {target} in {file.Path}? This permanently removes those unstaged edits.",
+                $"Discard {target}",
+                () => IsUnstagedDiffReview && SelectedWorkingFile?.Path == file.Path && UnstagedDiffText == expected
+                    && SelectedPatchLine?.Index == selected.Index)) return;
+
+        await RunFeatureMutationAsync(path =>
+        {
+            if (CurrentBranch != branch || SelectedWorkingFile?.Path != file.Path || !IsUnstagedDiffReview)
+                throw new InvalidOperationException("The selected target changed. Review the discard action again.");
+            return _partialStage.DiscardAsync(path, file.Path, expected, indexes);
+        }, $"Selected {target} discarded.", workingTreePaths: [file.Path]);
+        CloseReviewIfUnchanged(file.Path);
+    }
+
     private async Task ApplyPartialAsync(bool hunk)
     {
         if (SelectedWorkingFile is not { } file || SelectedPatchLine is not { } selected)

@@ -129,9 +129,10 @@ public sealed partial class GitPartialStageService
         }
 
         var absolute = GitPathGuard.RegularWorkingFile(repo, normalized);
+        var literalPaths = new ExplicitPathsOptions { ShouldFailOnUnmatchedPath = false };
         using var currentPatch = reverse
-            ? repo.Diff.Compare<Patch>(repo.Head.Tip?.Tree, DiffTargets.Index, [normalized])
-            : repo.Diff.Compare<Patch>([normalized], includeUntracked: true);
+            ? repo.Diff.Compare<Patch>(repo.Head.Tip?.Tree, DiffTargets.Index, [normalized], literalPaths)
+            : repo.Diff.Compare<Patch>([normalized], true, literalPaths);
         if (currentPatch.Content != patch)
         {
             throw new InvalidOperationException("The diff changed before staging. Refresh and review it again.");
@@ -162,10 +163,36 @@ public sealed partial class GitPartialStageService
             sourceBytes = sourceExists ? File.ReadAllBytes(absolute) : [];
         }
 
+        var output = SelectChanges(baseBytes, sourceBytes, patch, selection, reverse, ct);
+        ct.ThrowIfCancellationRequested();
+        if (!reverse && sourceExists && !File.ReadAllBytes(absolute).SequenceEqual(sourceBytes))
+        {
+            throw new InvalidOperationException(
+                "The working file changed during staging. Refresh and review it again."
+            );
+        }
+
+        if (output.Length == 0 && !sourceExists)
+        {
+            repo.Index.Remove(normalized);
+        }
+        else
+        {
+            using var stream = new MemoryStream(output);
+            var blob = repo.ObjectDatabase.CreateBlob(stream, normalized);
+            repo.Index.Add(blob, normalized, index?.Mode ?? Mode.NonExecutableFile);
+        }
+
+        repo.Index.Write();
+    }
+
+    private static byte[] SelectChanges(byte[] baseBytes, byte[] sourceBytes, string patch,
+        IReadOnlyCollection<int> selection, bool reverse, CancellationToken ct)
+    {
         var encoding = new UTF8Encoding(false, true);
         if (baseBytes.Contains((byte)0) || sourceBytes.Contains((byte)0))
         {
-            throw new InvalidOperationException("Use whole-file staging for binary files.");
+            throw new InvalidOperationException("Use whole-file actions for binary files.");
         }
 
         var baseline = SplitLines(encoding.GetString(baseBytes));
@@ -254,26 +281,7 @@ public sealed partial class GitPartialStageService
             output.Add(baseline[oldPosition++]);
         }
 
-        ct.ThrowIfCancellationRequested();
-        if (!reverse && sourceExists && !File.ReadAllBytes(absolute).SequenceEqual(sourceBytes))
-        {
-            throw new InvalidOperationException(
-                "The working file changed during staging. Refresh and review it again."
-            );
-        }
-
-        if (output.Count == 0 && !sourceExists)
-        {
-            repo.Index.Remove(normalized);
-        }
-        else
-        {
-            using var stream = new MemoryStream(encoding.GetBytes(string.Concat(output)));
-            var blob = repo.ObjectDatabase.CreateBlob(stream, normalized);
-            repo.Index.Add(blob, normalized, index?.Mode ?? Mode.NonExecutableFile);
-        }
-
-        repo.Index.Write();
+        return encoding.GetBytes(string.Concat(output));
     }
 
     private static byte[] ReadBlob(Blob blob)

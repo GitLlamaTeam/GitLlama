@@ -221,6 +221,70 @@ public sealed class WorkspaceTests
     }
 
     [AvaloniaFact]
+    public async Task DiffDiscardActionsConfirmAndPreserveTheStagedSnapshot()
+    {
+        using var fixture = new WorkspaceFixture();
+        var file = Path.Combine(fixture.RepositoryPath, "src", "Auth.cs");
+        string staged;
+        using (var repo = new Repository(fixture.RepositoryPath))
+        {
+            Commands.Stage(repo, "src/Auth.cs");
+            staged = repo.Lookup<Blob>(repo.Index["src/Auth.cs"].Id).GetContentText();
+        }
+        var cleanWorking = File.ReadAllText(file);
+        File.AppendAllText(file, "// discard this\n// keep this\n");
+        var vm = await fixture.OpenAsync();
+        vm.AutoRefresh = false;
+        vm.SelectedWorkingFile = vm.WorkingFiles.Single(row => row.Path == "src/Auth.cs");
+        await WaitUntilAsync(() => vm.CenterPatch.Contains("+// discard this"));
+        vm.SelectedPatchLine = vm.PatchLines.Single(line => line.Text == "+// discard this");
+        var view = new FileReviewView();
+        var window = new Window { Width = 1400, Height = 700, Content = view, DataContext = vm };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(view.FindControl<Button>("DiscardLineButton")!.IsVisible);
+            Assert.True(vm.DiscardSelectedLineCommand.CanExecute(null));
+            vm.RequestConfirmation = request =>
+            {
+                Assert.Contains("src/Auth.cs", request.Message);
+                return Task.FromResult(false);
+            };
+            var original = File.ReadAllBytes(file);
+            await vm.DiscardSelectedLineCommand.ExecuteAsync(null);
+            Assert.Equal(original, File.ReadAllBytes(file));
+            vm.RequestConfirmation = _ =>
+            {
+                File.AppendAllText(file, "// changed during confirmation\n");
+                return Task.FromResult(true);
+            };
+            await vm.DiscardSelectedLineCommand.ExecuteAsync(null);
+            Assert.Contains("// discard this", File.ReadAllText(file));
+            Assert.Contains("// changed during confirmation", File.ReadAllText(file));
+            Assert.Contains("changed", vm.Status);
+            await vm.RefreshCommand.ExecuteAsync(null);
+            vm.SelectedPatchLine = vm.PatchLines.Single(line => line.Text == "+// discard this");
+            vm.RequestConfirmation = _ => Task.FromResult(true);
+            await vm.DiscardSelectedLineCommand.ExecuteAsync(null);
+            Assert.DoesNotContain("// discard this", File.ReadAllText(file));
+            Assert.Contains("// keep this", File.ReadAllText(file));
+            vm.ReviewStagedPatch = true;
+            Assert.False(vm.DiscardSelectedLineCommand.CanExecute(null));
+            Assert.False(view.FindControl<Button>("DiscardHunkButton")!.IsVisible);
+            vm.ReviewStagedPatch = false;
+            vm.SelectedPatchLine = vm.PatchLines.First(line => line.Kind == "Hunk");
+            Assert.False(vm.DiscardSelectedLineCommand.CanExecute(null));
+            Assert.True(vm.DiscardSelectedHunkCommand.CanExecute(null));
+            await vm.DiscardSelectedHunkCommand.ExecuteAsync(null);
+            Assert.Equal(cleanWorking, File.ReadAllText(file));
+            using var check = new Repository(fixture.RepositoryPath);
+            Assert.Equal(staged, check.Lookup<Blob>(check.Index["src/Auth.cs"].Id).GetContentText());
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task StagingAFileKeepsHistoryAndRemoteListsAndDoesNotOpenItsDiff()
     {
         using var fixture = new WorkspaceFixture();
@@ -743,7 +807,8 @@ public sealed class WorkspaceTests
                 else
                 {
                     confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                    await WaitUntilAsync(() => !vm.IsFeatureBusy && vm.WorkingFiles.Count == 1);
+                    await WaitUntilAsync(() => !vm.IsFeatureBusy && vm.WorkingFiles.Count == 1,
+                        () => vm.Status + " | " + string.Join(", ", vm.WorkingFiles.Select(file => file.Line)));
                 }
             }
             Assert.Equal(kept, Assert.Single(vm.WorkingFiles).Path);
