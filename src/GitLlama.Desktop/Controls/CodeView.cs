@@ -101,8 +101,9 @@ public sealed class CodeView : UserControl
             _editor.TextArea.TextView.InvalidateLayer(AvaloniaEdit.Rendering.KnownLayer.Background);
         if (_editor is not null && (change.Property == TextProperty || change.Property == FilePathProperty))
         {
-            _highlighted = SourceHighlighter.Highlight(Text ?? "", FilePath);
-            if (_editor.Text != (Text ?? "")) _editor.Text = Text ?? "";
+            var preview = GitLlama.Git.GitDiffPreviewLimit.ForDisplay(Text ?? "");
+            _highlighted = preview == GitLlama.Git.GitDiffPreviewLimit.Message ? [] : SourceHighlighter.Highlight(preview, FilePath);
+            if (_editor.Text != preview) _editor.Text = preview;
             _editor.TextArea.TextView.Redraw();
         }
     }

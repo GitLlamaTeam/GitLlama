@@ -60,6 +60,8 @@ public sealed class GitWorkingTreeReviewService
 
     public static GitSideBySideDiff SideBySide(string patch)
     {
+        if (patch == GitDiffPreviewLimit.Message || GitDiffPreviewLimit.ExceedsTextLimit(patch))
+            return new GitSideBySideDiff(GitDiffPreviewLimit.Message, GitDiffPreviewLimit.Message);
         var left = new List<string>();
         var right = new List<string>();
         foreach (var hunk in ParseHunks(patch))

@@ -70,6 +70,7 @@ public sealed class PatchView : UserControl
 
     internal static IReadOnlyList<GitPatchLine> DisplayLines(string patch)
     {
+        patch = GitDiffPreviewLimit.ForDisplay(patch);
         var lines = GitPartialStageService.Lines(patch);
         var code = lines.Where(line => line.Kind != "Metadata").ToArray();
         if (code.Length > 0)

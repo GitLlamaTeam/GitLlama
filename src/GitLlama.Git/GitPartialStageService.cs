@@ -31,6 +31,7 @@ public sealed partial class GitPartialStageService
 
     public static IReadOnlyList<GitPatchLine> Lines(string patch)
     {
+        patch = GitDiffPreviewLimit.ForDisplay(patch);
         var hunk = "";
         var oldLine = 0;
         var newLine = 0;

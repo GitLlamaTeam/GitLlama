@@ -31,7 +31,12 @@ public sealed class GitCommitFilePatchService
                     ?? throw new ArgumentException("Commit not found.", nameof(commitSha));
                 cancellationToken.ThrowIfCancellationRequested();
                 var parent = commit.Parents.FirstOrDefault();
-                var patch = repository.Diff.Compare<Patch>(parent?.Tree, commit.Tree);
+                var path = filePath.Trim();
+                if (GitDiffPreviewLimit.ExceedsFileLimit(parent?.Tree[path]?.Target as Blob)
+                    || GitDiffPreviewLimit.ExceedsFileLimit(commit.Tree[path]?.Target as Blob))
+                    return new GitCommitFilePatch(commit.Sha, path, GitDiffPreviewLimit.Message, 0, 0);
+                using var patch = repository.Diff.Compare<Patch>(parent?.Tree, commit.Tree, [path],
+                    new ExplicitPathsOptions { ShouldFailOnUnmatchedPath = false });
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry =
                     patch.FirstOrDefault(change =>
@@ -40,7 +45,7 @@ public sealed class GitCommitFilePatchService
                 return new GitCommitFilePatch(
                     commit.Sha,
                     entry.Path,
-                    entry.Patch,
+                    GitDiffPreviewLimit.ForDisplay(entry.Patch),
                     entry.LinesAdded,
                     entry.LinesDeleted
                 );

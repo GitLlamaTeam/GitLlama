@@ -13,6 +13,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly RepositorySessionManager _sessions;
     private readonly GitWorkingTreeService _gitActions;
     private readonly GitDiffService _diffs = new();
+    private CancellationTokenSource? _diffLoadCancellation;
     private readonly GitWorkingTreeReviewService _workingReview = new();
 
     [ObservableProperty]
@@ -949,6 +950,8 @@ public partial class MainWindowViewModel : ObservableObject
 
     private async Task LoadSelectedDiffAsync(string? selection)
     {
+        _diffLoadCancellation?.Cancel();
+        _diffLoadCancellation = null;
         var revision = Interlocked.Increment(ref _diffRevision);
         var repository = SelectedRepository;
         var selectionVersion = Interlocked.Read(ref _repositorySelectionVersion);
@@ -963,9 +966,11 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        using var cancellation = new CancellationTokenSource();
+        _diffLoadCancellation = cancellation;
         try
         {
-            var result = await _diffs.GetFileDiffAsync(repository.Path, path);
+            var result = await _diffs.GetFileDiffAsync(repository.Path, path, cancellation.Token);
             if (
                 revision != Interlocked.Read(ref _diffRevision)
                 || selectionVersion != Interlocked.Read(ref _repositorySelectionVersion)
@@ -994,6 +999,7 @@ public partial class MainWindowViewModel : ObservableObject
             UpdateSideBySideDiff();
             UpdatePatchLines();
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception e)
         {
             FileLog.Error(e, "Load file diff");
@@ -1004,6 +1010,10 @@ public partial class MainWindowViewModel : ObservableObject
             {
                 UnstagedDiffText = PresentError(e);
             }
+        }
+        finally
+        {
+            if (ReferenceEquals(_diffLoadCancellation, cancellation)) _diffLoadCancellation = null;
         }
     }
 

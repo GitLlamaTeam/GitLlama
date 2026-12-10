@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.7 - 2026-12-10
+
+- Refuse oversized diff previews before rendering, including files selected automatically during staging and unstaging. Show a size-limit message, disable partial actions, and keep whole-file staging available. Bound working-tree and history previews by file size, diff length, line count, and line length.
+
 ## 0.4.6 - 2026-12-05
 
 - Add confirmed Discard line and Discard hunk actions beside the staging controls in unstaged text diffs. Preserve staged content and other edits, reject stale diffs and Git LFS pointer changes, and use atomic file replacement so a failed write preserves the original file.
